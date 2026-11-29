@@ -1,0 +1,53 @@
+# --- 1장: 저장 공간 (PVC) ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:                           # TODO: 이름 · 네임스페이스
+  name: data-receiver
+  namespace: trading-bot
+spec:                               # TODO: 읽기, 쓰기 · 크기 (토큰 캐시 · fallback 이라 작게)
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+# --- 2장: CronJob ---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: data-receiver
+  namespace: trading-bot
+spec:
+  schedule: 55 8 * * mon-fri                     # 언제 (평일 08:55)
+  timeZone: Asia/Seoul                     # Asia/Seoul
+  jobTemplate:                      # ← CronJob 이 만들 Job 의 설계도
+    spec:
+      activeDeadlineSeconds: 25200    # 언제 끝 (7시간)
+      template:                     # ← Job 이 만들 파드의 설계도 (여기부터는 kafka.yaml 과 같은 모양)
+        spec:
+          restartPolicy: OnFailure        # Job 은 Always 못 씀 → OnFailure
+          containers:
+            - name: receiver
+              image: trading-bot-receiver:1129
+              imagePullPolicy: IfNotPresent            # trading-bot-receiver:1129 + imagePullPolicy
+              command: ["python", "-u", "-m", "src.exchange.web_socket", "005930", "000660"]
+              env:
+              - name: KAFKA_BOOTSTRAP
+                value: "kafka-0.kafka.trading-bot.svc.cluster.local:9092"            # KAFKA_BOOTSTRAP
+              envFrom:
+              - secretRef:        # toss-env
+                  name: toss-env
+              volumeMounts:
+                - name: cron-receiver
+                  mountPath: /app/.cache
+                  subPath: cache
+                - name: cron-receiver
+                  mountPath: /app/data
+                  subPath: data
+          volumes:             # 1장 PVC 를 이름으로 연결
+          - name: cron-receiver
+            persistentVolumeClaim:
+              claimName: data-receiver
+          terminationGracePeriodSeconds: 20
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
