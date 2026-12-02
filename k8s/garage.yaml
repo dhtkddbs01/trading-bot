@@ -1,0 +1,113 @@
+# k8s/garage.yaml — Garage 1대 (S3 호환 저장소 · Spark bronze 결과를 둘 곳)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-config
+  namespace: trading-bot
+data:
+  garage.toml: |               # | = 아래 여러 줄을 줄바꿈 그대로 한 값으로
+    metadata_dir = "/var/lib/garage/meta"   # 색인(버킷 · 키 · 조각 위치) — 아래 PVC meta 를 붙이는 경로
+    data_dir = "/var/lib/garage/data"       # 실제 파일 조각 — 아래 PVC data 를 붙이는 경로
+    db_engine = "sqlite"                    # 노드 1대 · 정전에 강함 (lmdb 는 비정상 종료에 약함)
+    replication_factor = 1                  # 노드 1대 (--single-node 는 1 이어야 시작)
+    rpc_bind_addr = "[::]:3901"
+    rpc_public_addr = "127.0.0.1:3901"
+    # rpc_secret · admin_token 은 여기 안 씀 → 환경 변수(Secret garage)
+
+    [s3_api]
+    s3_region = "garage"
+    api_bind_addr = "[::]:3900"
+    root_domain = ".s3.garage.localhost"
+
+    [admin]
+    api_bind_addr = "[::]:3903"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: garage
+  namespace: trading-bot
+spec:
+  clusterIP: None              # 헤드리스 → garage-0.garage.trading-bot.svc.cluster.local
+  selector:
+    app: garage                # 아래 파드 라벨과 같게
+  ports:
+    - name: s3
+      port: 3900
+    - name: admin
+      port: 3903
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: garage
+  namespace: trading-bot
+spec:
+  serviceName: garage
+  replicas: 1
+  selector:
+    matchLabels:
+      app: garage
+  template:
+    metadata:
+      labels:
+        app: garage
+    spec:
+      containers:
+        - name: garage
+          image: dxflrs/garage:v2.6.0
+          command:
+            - /garage
+          args:
+            - server
+            - --single-node            # 노드 1대 layout 자동 설정 (v2.3.0~)
+          ports:
+            - containerPort: 3900
+              name: s3
+            - containerPort: 3901
+              name: rpc
+            - containerPort: 3903
+              name: admin
+          env:                         # 비밀값은 Secret garage 에서 (값은 파일 · Git 에 없음)
+            - name: GARAGE_RPC_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: garage
+                  key: rpc-secret
+            - name: GARAGE_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: garage
+                  key: admin-token
+          volumeMounts:
+            - name: meta                         # 아래 volumeClaimTemplates 의 meta
+              mountPath: /var/lib/garage/meta    # = metadata_dir
+            - name: data
+              mountPath: /var/lib/garage/data    # = data_dir
+            - name: config                       # 아래 volumes 의 config
+              mountPath: /etc/garage.toml        # Garage 기본 설정 파일 위치
+              subPath: garage.toml               # ConfigMap 안 파일 하나만 (안 쓰면 폴더가 됨)
+          readinessProbe:
+            httpGet:
+              path: /health                      # 200 = 요청 받을 준비 됨 · 503 = 아직
+              port: admin                        # 3903 (위 ports 의 이름)
+            periodSeconds: 10
+      volumes:
+        - name: config
+          configMap:
+            name: garage-config
+  volumeClaimTemplates:
+    - metadata:
+        name: meta                     # → PVC meta-garage-0
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi               # 색인이라 작게 (local-path 는 크기를 강제 안 함)
+    - metadata:
+        name: data                     # → PVC data-garage-0
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 50Gi              # 실제 파일 (원본 하루 약 120MB 기준 넉넉히)
