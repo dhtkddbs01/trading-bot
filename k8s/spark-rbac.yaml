@@ -1,0 +1,37 @@
+# k8s/spark-rbac.yaml — Spark 쿠버네티스 모드 권한 (trading-bot 칸 안에서만)
+# 근거: Spark 「Running on Kubernetes」 RBAC — "at minimum, the service account must be granted a Role or
+#       ClusterRole that allows driver pods to create pods and services" · "a Role is sufficient"(같은 칸)
+# 같은 spark 신분증을 제출 파드(spark-submit)와 드라이버 파드가 함께 쓴다
+
+# 1장: 누가 — Spark 파드가 쓸 신분증
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spark
+  namespace: trading-bot
+---
+# 2장: 무엇을 — 허락 목록 (적은 것만 허락, 나머지는 전부 불가)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: spark-role
+  namespace: trading-bot
+rules:
+  - apiGroups: [""]                                 # "" = core 그룹 (apiVersion: v1 인 물건들)
+    resources: ["pods", "services", "configmaps"]   # 드라이버 · 실행기 파드 · 드라이버 주소 · Spark 설정
+    verbs: ["create", "get", "list", "watch", "delete", "deletecollection"]
+---
+# 3장: 연결 — spark 신분증에 spark-role 을 줌
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: spark-role-binding
+  namespace: trading-bot
+subjects:
+  - kind: ServiceAccount
+    name: spark
+    namespace: trading-bot
+roleRef:
+  kind: Role
+  name: spark-role
+  apiGroup: rbac.authorization.k8s.io
