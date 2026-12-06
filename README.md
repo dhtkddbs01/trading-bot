@@ -65,6 +65,7 @@ trading-bot/
 │   └── bronze.py            # Kafka → bronze Parquet (작성 중, Spark 클러스터에서 실행)
 ├── docker-compose.yml       # Kafka(상시, 주소 2개 · 볼륨) + 수신기(서버, 장 시간) + Spark 마스터(jobs/ 연결) · 워커 2
 ├── Dockerfile               # 수신기 이미지 (python:3.12-slim)
+├── spark.Dockerfile         # Spark 이미지 (공식 4.3.0 + Kafka · S3 jar + jobs/, 쿠버네티스 모드)
 ├── docs/architecture.png    # 파이프라인 설계도
 ├── .env.example             # 필요한 키 이름 (값 없음)
 └── requirements.txt
