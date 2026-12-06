@@ -19,7 +19,7 @@ metadata:
 rules:
   - apiGroups: [""]                                 # "" = core 그룹 (apiVersion: v1 인 물건들)
     resources: ["pods", "services", "configmaps"]   # 드라이버 · 실행기 파드 · 드라이버 주소 · Spark 설정
-    verbs: ["create", "get", "list", "watch", "delete", "deletecollection"]
+    verbs: ["create", "get", "list", "watch", "patch", "delete", "deletecollection"]   # patch: Spark 4.3 이 Service 를 서버 쪽 적용(PATCH)으로 만듦 — 12-06 SparkPi forbidden
 ---
 # 3장: 연결 — spark 신분증에 spark-role 을 줌
 apiVersion: rbac.authorization.k8s.io/v1
