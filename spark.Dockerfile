@@ -16,6 +16,8 @@ ADD --chmod=644 https://repo1.maven.org/maven2/org/apache/commons/commons-pool2/
 ADD --chmod=644 https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/3.5.0/hadoop-aws-3.5.0.jar /opt/spark/jars/
 ADD --chmod=644 https://repo1.maven.org/maven2/software/amazon/awssdk/bundle/2.35.4/bundle-2.35.4.jar /opt/spark/jars/
 ADD --chmod=644 https://repo1.maven.org/maven2/software/amazon/s3/analyticsaccelerator/analyticsaccelerator-s3/1.3.1/analyticsaccelerator-s3-1.3.1.jar /opt/spark/jars/
+# 스트리밍 체크포인트를 S3 에 안전하게 — AbortableStreamBasedCheckpointFileManager(Spark 클라우드 문서: S3A 에선 기본 rename 방식 대신 권장)
+ADD --chmod=644 https://repo1.maven.org/maven2/org/apache/spark/spark-hadoop-cloud_2.13/4.3.0/spark-hadoop-cloud_2.13-4.3.0.jar /opt/spark/jars/
 
 # 작업 코드 → spark-submit 에서 local:///opt/spark/jobs/<파일>.py 로 가리킴 (코드를 고치면 이미지를 다시 빌드)
 COPY jobs/ /opt/spark/jobs/
