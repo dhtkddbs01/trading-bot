@@ -1,4 +1,4 @@
-# Kafka(상시) + 수신기(서버에서 장 시간에만). 데스크탑 · 미니PC 공용
+# 데스크탑 로컬 개발용 — Kafka + 수신기 (서버는 k8s/ 매니페스트로 운영). 아래 Spark Standalone 은 5단계 연습 때 것(정리 예정)
 services:
   kafka:
     image: apache/kafka:4.3.1
@@ -11,7 +11,7 @@ services:
       KAFKA_PROCESS_ROLES: broker,controller      # KRaft — 한 대가 브로커 겸 컨트롤러
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      # 주소 2개: 컨테이너끼리(Spark · 서버 수신기)는 kafka:19092, 이 PC 에서 직접(데스크탑 수신기)은 127.0.0.1:9092
+      # 주소 2개: 컨테이너끼리(수신기 컨테이너 · Spark)는 kafka:19092, 이 PC 에서 직접(python -m 으로 띄운 수신기)은 127.0.0.1:9092
       # (localhost 는 IPv6 로 먼저 풀려 접속 실패 로그가 남아서 IPv4 주소를 그대로 씀)
       KAFKA_LISTENERS: INTERNAL://:19092,EXTERNAL://:9092,CONTROLLER://:9093
       KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://127.0.0.1:9092
@@ -32,19 +32,19 @@ services:
       timeout: 10s
       retries: 10
 
-  receiver:                                       # 토스 WebSocket → Kafka 수신기 (서버에서 cron 이 장 시간에만 켜고 끔)
+  receiver:                                       # 토스 WebSocket → Kafka 수신기 (서버에서는 이제 k8s CronJob 이 돌림)
     build: .
     image: trading-bot-receiver
     profiles: ["collect"]                         # up 으로는 안 뜸 — docker compose up -d receiver 로만
     command: ["python", "-u", "-m", "src.exchange.web_socket", "005930", "000660"]
-    user: "1000:1000"                             # 토큰 캐시 · fallback 파일이 root 소유로 생기지 않게 (서버 사용자 uid)
+    user: "1000:1000"                             # 토큰 캐시 · fallback 파일이 root 소유로 생기지 않게 (리눅스 호스트 사용자 uid)
     env_file: .env                                # 토스 키
     environment:
       KAFKA_BOOTSTRAP: kafka:19092                # 컨테이너끼리 쓰는 주소
     depends_on:
       kafka:
         condition: service_healthy
-    restart: on-failure                           # 예상 못 한 에러로 죽으면 다시 띄움 (cron 의 stop 은 정상 종료라 안 띄움)
+    restart: on-failure                           # 예상 못 한 에러로 죽으면 다시 띄움 (docker compose stop 은 정상 종료라 안 띄움)
     stop_grace_period: 20s                        # 종료 신호 뒤 flush · 연결 정리할 시간
     volumes:
       - ./.cache:/app/.cache                      # 토큰 캐시 — 재시작해도 토큰 재사용
