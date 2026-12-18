@@ -13,7 +13,7 @@ from confluent_kafka import Producer
 from src.exchange.toss import ROOT, get_token    # 2단계 토큰 함수 재사용 (24시간 저장·재사용) · repo 루트 경로
 
 WS_URL = "wss://openapi-ws.tossinvest.com/ws/v1"
-KAFKA_BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "127.0.0.1:9092")   # 서버 컨테이너에서는 compose 가 kafka:19092 를 넣어 줌
+KAFKA_BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "127.0.0.1:9092")   # 서버(k8s)는 CronJob 이 kafka-0.kafka.trading-bot.svc.cluster.local:9092, compose 는 kafka:19092 를 넣어 줌
 producer = Producer({'bootstrap.servers': KAFKA_BOOTSTRAP})
 FALLBACK_DIR = ROOT / "data" / "fallback"         # Kafka 전송에 실패한 원본을 남기는 곳 (.gitignore 로 git 에서 빠짐)
 KST = timezone(timedelta(hours=9))                # 파일 날짜는 한국 시간 기준 (서버 컨테이너는 UTC 라서)
@@ -44,7 +44,7 @@ def handle(raw: str) -> None:
     data = json.loads(raw)
     if data["type"] == "pong":      # pong 메시지는 무시
         pass
-    elif data["type"] == "message": # message 메시지는 채결 정보
+    elif data["type"] == "message": # message 메시지는 체결 정보
         data_info = data["data"]
         topic = "ticks.raw"
         topic_code = data["topic"].split(':')[2]  # topic: trade:kr:005930 -> 005930
@@ -80,7 +80,7 @@ async def run_forever(codes: list[str]) -> None:
     while True:
         started = time.monotonic()
         try:
-            await run(codes)                                # 서버가 정상적으로 닫아도 장중이면 다시 연결
+            await run(codes)                                # 서버가 정상적으로 닫아도 다시 연결 (멈추는 건 종료 신호 · CronJob 7시간 제한)
             print("연결이 닫힘")
         except InvalidStatus as e:                          # 연결 단계에서 거절 (HTTP 상태코드)
             print(f"연결 거절: HTTP {e.response.status_code}")

@@ -1,4 +1,5 @@
-""" BRONZE > SIVER
+"""bronze → silver(체결 표) — 착수 7단계.
+
 날짜 하나를 받아 그 날짜 bronze 원본(raw JSON)을 파싱해 체결 표로 저장한다.
 배치(spark.read) — 같은 날짜를 다시 돌리면 그 날짜 폴더만 새로 덮어쓴다(멱등 · backfill).
 
@@ -43,7 +44,7 @@ def main() -> None:
 
 	# 3) bronze 읽기 - 그 날짜 폴더만
 	# date는 폴더 이름이라 where로 거르면 그 파일 폴더만 읽음
-	# F.lit(dat_date) = 파이썬 날짜를 spark 날짜 값으로 > date 칸(날짜)과 타입이 같아 바로 비교
+	# F.lit(day_date) = 파이썬 날짜를 spark 날짜 값으로 > date 칸(날짜)과 타입이 같아 바로 비교
 	bronze = spark.read.parquet(BRONZE).where(F.col("date") == F.lit(day_date))
 
 	# 4) raw 파싱 (이름,타입 붙히기)
@@ -59,7 +60,7 @@ def main() -> None:
 		F.col("j.data.volume").try_cast("long").alias("volume"),	# 체결 수량
 		F.col("j.data.currency").alias("currency"),			# krw
 		"partition",							# kafka 파티션
-		"offset",							# 같은 시각 채결 순서
+		"offset",							# 같은 시각 체결 순서
 		).withColumn("date", F.to_date("ts"))
 	# date = 체결 시각 기준 날짜 > 폴더 나눌때 씀
 

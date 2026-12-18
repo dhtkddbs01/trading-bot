@@ -1,4 +1,4 @@
-# k8s/garage.yaml — Garage 1대 (S3 호환 저장소 · Spark bronze 결과를 둘 곳)
+# k8s/garage.yaml — Garage 1대 (S3 호환 저장소 · Spark bronze · silver · gold 를 둘 곳)
 apiVersion: v1
 kind: ConfigMap
 metadata:
