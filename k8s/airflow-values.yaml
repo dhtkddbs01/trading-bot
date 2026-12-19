@@ -1,0 +1,43 @@
+# k8s/airflow-values.yaml — 공식 Helm 차트(apache-airflow/airflow 1.22.0)에 덮어쓸 값만 (나머지는 차트 기본값)
+# 설치: helm upgrade --install airflow apache-airflow/airflow --version 1.22.0 -n trading-bot -f k8s/airflow-values.yaml
+# 먼저 있어야 하는 것 (비밀값은 파일 · Git 에 없음):
+#   Postgres(k8s/postgres.yaml) · Garage 버킷 airflow-logs
+#   Secret airflow-metadata · airflow-api-secret-key · airflow-jwt-secret · airflow-garage-conn
+
+# ── 버전 ── 차트 기본은 3.2.2(시험한 K8s 1.30 – 1.35) · 서버는 1.37 → 3.4.1(1.31 – 1.37)
+airflowVersion: "3.4.1"
+defaultAirflowTag: "3.4.1"
+
+# ── 실행 방식 ── 태스크마다 파드 (차트 기본 CeleryExecutor 가 아니므로 Redis · 상시 워커는 안 뜸)
+executor: KubernetesExecutor
+
+# ── 메타데이터 DB ── 차트 내장 Postgres(Bitnami) 대신 k8s/postgres.yaml
+postgresql:
+  enabled: false
+data:
+  metadataSecretName: airflow-metadata   # 키 connection = postgresql://airflow:…@postgres-0.postgres.trading-bot.svc.cluster.local:5432/airflow
+
+# ── 고정 키 ── 차트에 맡기면 helm upgrade 때마다 새로 만들어짐(randAlphaNum)
+apiSecretKeySecretName: airflow-api-secret-key   # 키 api-secret-key
+jwtSecretName: airflow-jwt-secret                # 키 jwt-secret
+
+# ── DAG ── public 저장소 trading-bot 의 dags/ 를 git-sync 로 받음 (태스크 파드도 init 컨테이너로 받음)
+dags:
+  gitSync:
+    enabled: true
+    repo: https://github.com/dhtkddbs01/trading-bot.git
+    branch: main          # git-sync v3 용 — 차트가 v3 · v4 변수를 둘 다 넘김
+    ref: main             # git-sync v4 용 — 차트 이미지가 v4.4.2
+    subPath: "dags"       # → dags_folder = /opt/airflow/dags/repo/dags
+
+# ── 로그 ── KubernetesExecutor 는 태스크 파드가 지워지면 로그도 사라짐 → Garage 버킷 airflow-logs
+config:                   # 차트 기본 config 와 합쳐짐 — 바꿀 키만 적음
+  logging:
+    remote_logging: "True"
+    remote_base_log_folder: "s3://airflow-logs"
+    remote_log_conn_id: garage_logs      # = 아래 환경 변수 AIRFLOW_CONN_GARAGE_LOGS
+    encrypt_s3_logs: "False"             # S3 호환 저장소용 공식 문서 권장값
+secret:                   # 모든 Airflow 컨테이너(태스크 파드 포함)에 환경 변수로
+  - envName: AIRFLOW_CONN_GARAGE_LOGS    # aws 형식 JSON — endpoint_url · region garage · path 방식
+    secretName: airflow-garage-conn
+    secretKey: AIRFLOW_CONN_GARAGE_LOGS
