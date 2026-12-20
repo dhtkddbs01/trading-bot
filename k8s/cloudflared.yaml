@@ -1,0 +1,54 @@
+# k8s/cloudflared.yaml — Cloudflare Tunnel 연결기 (터널 pionhome · 도메인 sangyoun.com)
+# 서버 → Cloudflare 로 나가는 연결만 연다 (공유기 포트 개방 · Service 불필요)
+# 주소별 연결 대상(Public Hostname)은 Cloudflare 대시보드에서 정한다 — 예:
+#   airflow.sangyoun.com → http://airflow-api-server.trading-bot.svc.cluster.local:8080
+# 먼저 서버에서 토큰 Secret 을 만든다 (토큰은 파일 · Git 에 없음):
+#   kubectl -n cloudflared create secret generic cloudflared-token --from-file=token=<토큰 파일>
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudflared            # trading-bot 밖 — 포트폴리오 등 다른 서비스도 이 연결기를 같이 씀
+---
+apiVersion: apps/v1
+kind: Deployment               # 저장할 데이터 없음 → StatefulSet 아님
+metadata:
+  name: cloudflared
+  namespace: cloudflared
+spec:
+  replicas: 1                  # 노드 1대라 여러 개 둬도 이득 없음
+  selector:
+    matchLabels:
+      app: cloudflared
+  template:
+    metadata:
+      labels:
+        app: cloudflared
+    spec:
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:2026.12.2   # latest 대신 버전 고정 (2026-12-17 릴리스)
+          args:
+            - tunnel
+            - --no-autoupdate          # 스스로 업데이트 안 함 — 버전은 위 이미지 태그로
+            - --metrics
+            - 0.0.0.0:2000             # /ready · /metrics 를 여는 포트 (아래 검사용)
+            - run                      # 토큰은 환경 변수 TUNNEL_TOKEN 에서 읽음
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cloudflared-token
+                  key: token
+          livenessProbe:
+            httpGet:
+              path: /ready             # Cloudflare 와 연결돼 있을 때만 200
+              port: 2000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3        # 30초 동안 끊겨 있으면 재시작
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532           # 이미지 기본 사용자(65532:65532)와 같게 — 명시만
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
