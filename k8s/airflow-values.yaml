@@ -6,7 +6,10 @@
 
 # ── 버전 ── 차트 기본은 3.2.2(시험한 K8s 1.30 – 1.35) · 서버는 1.37 → 3.4.1(1.31 – 1.37)
 airflowVersion: "3.4.1"
-defaultAirflowTag: "3.4.1"
+# 이미지 = 공식 3.4.1 + exchange-calendars (Dockerfile.airflow · .github/workflows/airflow-image.yml)
+# 스케줄러 · 웹서버 · 태스크 파드(KubernetesExecutor)가 모두 이 값을 쓴다 — images.* 는 ~ 라 기본값 사용
+defaultAirflowRepository: ghcr.io/dhtkddbs01/trading-bot-airflow
+defaultAirflowTag: "3.4.1-1"
 
 # ── 실행 방식 ── 태스크마다 파드 (차트 기본 CeleryExecutor 가 아니므로 Redis · 상시 워커는 안 뜸)
 executor: KubernetesExecutor
