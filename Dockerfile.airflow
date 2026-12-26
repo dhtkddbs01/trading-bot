@@ -1,0 +1,5 @@
+# Airflow 이미지 — 공식 3.4.1 에 DAG 가 쓰는 패키지만 더한다 (휴장일 판단: dags/trading_calendar.py)
+# 빌드는 .github/workflows/airflow-image.yml 이 main 머지 때 한다. 태그는 values 의 defaultAirflowTag 와 맞출 것
+FROM apache/airflow:3.4.1
+
+RUN pip install --no-cache-dir "exchange-calendars==4.13.4"
