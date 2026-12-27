@@ -1,0 +1,35 @@
+# 데스크탑 개발용 — Jupyter(한 셀씩 실험) · Airflow 테스트(dags test). 운영(서버)과 같은 Airflow 이미지를 쓴다.
+# 루트 docker-compose.yml(Kafka · 수신기 · Spark)은 따로 두고 건드리지 않는다.
+#
+# 준비: Docker Desktop 을 켠다
+# 실행 (프로젝트 루트에서):
+#   docker compose -f dev/docker-compose.dev.yml up -d jupyter     → http://127.0.0.1:8888
+#   docker compose -f dev/docker-compose.dev.yml run --rm airflow-test   → ticks_daily 한 번 실행
+#   끄기: docker compose -f dev/docker-compose.dev.yml down
+
+services:
+  jupyter:
+    build:
+      context: .
+      dockerfile: Dockerfile.jupyter                 # 서버와 같은 Airflow 이미지 + JupyterLab (처음 한 번 · Dockerfile 을 바꿀 때 --build)
+    working_dir: /opt/airflow/notebooks
+    ports:
+      - "127.0.0.1:8888:8888"                        # 이 PC 에서만 접속
+    environment:
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags  # 노트북에서 DAG 를 만들 때 이 폴더를 본다
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    # Airflow 이미지의 기본 진입점은 airflow 명령이라 진입점을 Jupyter 로 바꾼다. 토큰은 localhost 전용이라 끔
+    entrypoint: ["jupyter", "lab", "--ip=0.0.0.0", "--port=8888", "--no-browser", "--IdentityProvider.token="]
+    volumes:
+      - ./notebooks:/opt/airflow/notebooks           # 노트북 파일은 여기에 저장된다
+      - ../dags:/opt/airflow/dags                    # 노트북에서 저장한 DAG 파일이 바로 dags/ 에 생긴다 (쓰기 가능)
+
+  airflow-test:
+    image: ghcr.io/dhtkddbs01/trading-bot-airflow:3.4.1-1   # 서버 values 의 defaultAirflowRepository/Tag 와 같은 이미지
+    environment:
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"          # 예제 DAG 는 뺀다
+    volumes:
+      - ../dags:/opt/airflow/dags:ro
+    # 메타데이터 DB 를 만든 뒤 ticks_daily 를 논리 날짜 2026-12-28 로 한 번 실행한다 (휴장일 확인 · 태스크 순서 확인)
+    command: bash -c "airflow db migrate && airflow dags test ticks_daily 2026-12-28"
