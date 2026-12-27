@@ -1,0 +1,4 @@
+# 노트북용 이미지 — 서버와 같은 Airflow 이미지 위에 JupyterLab 만 얹는다 (airflow · exchange-calendars 버전이 서버와 같음)
+FROM ghcr.io/dhtkddbs01/trading-bot-airflow:3.4.1-1
+
+RUN pip install --no-cache-dir jupyterlab
