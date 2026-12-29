@@ -3,7 +3,7 @@
 홈서버(미니PC)에서 상시 구동할 **국내 주식(KRX) 자동매매 봇**입니다.
 돈이 걸리는 주문 기능은 마지막에 붙이고, **실시간 체결 데이터를 받아 쌓는 수집 파이프라인부터** 단계적으로 만들고 있습니다.
 
-> 🚧 **진행 중** — 미니PC 의 쿠버네티스(k8s)가 평일 장중 체결을 자동으로 Kafka 에 쌓습니다. Spark 로는 bronze(원본) → silver(체결) → gold(1분봉)까지 만들었는데, silver · gold 검증은 시험 경로에서만 했습니다. 다음은 장 마감 후 배치를 Airflow 로 묶는 8단계입니다. 실전 주문 기능은 아직 없습니다.
+> 🚧 **진행 중** — 미니PC 의 쿠버네티스(k8s)가 평일 장중 체결을 자동으로 Kafka 에 쌓습니다. 장이 끝나면 16:30 에 Airflow 가 Spark 작업을 돌려 bronze(원본) → silver(체결) → gold(1분봉)를 만듭니다. 다음은 이 DAG 에 품질 검사를 붙이는 일입니다. 실전 주문 기능은 아직 없습니다.
 
 ## 아키텍처
 
@@ -15,9 +15,9 @@
 |---|---|---|
 | ① 실시간 매매 | 토스 WebSocket 체결 → 전략 엔진 → 주문 전 검증 → 주문 실행. 체결 · 잔고는 토스로만 재확인 | 수신 · 구독 ✅ / 엔진 · 주문 미착수 |
 | ② LLM 보조 | 뉴스 · 시장 국면 분석을 **비동기**로 미리 계산해 엔진에는 컨텍스트로만 전달 | 설계 |
-| ③ 틱 적재 · 학습 | 체결틱 → Kafka → Spark → Parquet(bronze · silver · gold, 저장소 Garage). 장 마감 후 배치는 Airflow 가 묶음. ML 학습은 데스크탑(GPU), 추론은 미니PC | Kafka 적재 ✅ · bronze ✅ · silver · gold(1분봉) 시험 검증 ✅ / Airflow 미착수 |
+| ③ 틱 적재 · 학습 | 체결틱 → Kafka → Spark → Parquet(bronze · silver · gold, 저장소 Garage). 장 마감 후 배치는 Airflow 가 묶음. ML 학습은 데스크탑(GPU), 추론은 미니PC | Kafka 적재 ✅ · bronze ✅ · silver · gold(1분봉) ✅ · Airflow 평일 자동 실행 ✅ / 품질 검사 · 학습용 피처 남음 |
 | ④ 운영 · 모니터링 | Prometheus · Grafana · 헬스체크 알림 | 설계 |
-| ⑤ 배포 | GitHub Actions → GHCR → 서버 k8s | 지금은 서버에서 이미지를 직접 빌드 · `kubectl apply` / 자동화 예정 |
+| ⑤ 배포 | GitHub Actions → GHCR → 서버 k8s | Airflow 는 이미지 빌드(GitHub Actions → GHCR)와 DAG 반영(git-sync) 자동 ✅ / 수신기 · Spark 이미지는 서버에서 직접 빌드 · `kubectl apply`, 자동화 예정 |
 
 `(미정)` · `(검토)` · `(선택)` 표시는 아직 결정하지 않은 부분입니다.
 
@@ -31,6 +31,8 @@
 | 수신기 | CronJob `data-receiver` | 평일 08:55 시작 · 7시간 뒤 종료 · 토큰 캐시 · fallback 은 PVC 1Gi |
 | Garage v2.6.0 | StatefulSet `garage` · 헤드리스 Service | S3 호환 저장소 1대 · 버킷 `trading-lake` · PVC 50Gi |
 | Spark 4.3.0 | 쿠버네티스 모드(드라이버 · 실행기 파드) | 이미지 `trading-bot-spark`(Kafka · S3 jar + `jobs/`) · ServiceAccount `spark` + Role(`trading-bot` 칸 안에서만) |
+| Airflow 3.4.1 | 공식 Helm 차트 1.22.0 · KubernetesExecutor(태스크마다 파드) | DAG 는 이 저장소의 `dags/` 를 git-sync 로 받음 · 태스크 로그는 Garage 버킷 `airflow-logs` · 이미지는 공식 이미지 + `exchange-calendars`(휴장일 판단) |
+| Postgres 18 | StatefulSet `postgres` · 헤드리스 Service | Airflow 메타데이터 DB · PVC 5Gi |
 
 ### 데이터 레이크 (`s3a://trading-lake`)
 
@@ -64,9 +66,9 @@ silver · gold 는 날짜 하나를 받아 **그 날짜 폴더만 덮어씁니�
 | 3 | WebSocket 실시간 체결 구독 — 10-08 장중 2종목 43.6만 건 수신, 끊김 없음 | ✅ |
 | 4 | Kafka 적재 — 수신기가 종목코드를 key 로 produce, 전송 실패 시 로컬 파일로 보존 (10-29 · 30 실측: 하루 49~68만 건, 수신 = 적재 일치, 유실 0) | ✅ |
 | 5 | Spark bronze — Kafka 메시지를 원본 그대로 Parquet 저장 (체크포인트 · 날짜 파티션) | ✅ 데스크탑 compose 에서 Standalone 클러스터(마스터 · 워커 2)로 연습 → 서버 k8s 에서 쿠버네티스 모드 + Garage(S3)로 진짜 버킷에 적재 |
-| 6 | 서버 상시 수집 (수신기 · Kafka · bronze) | 🔄 수신기(CronJob) · Kafka 를 k8s 로 옮겨 평일 장중 자동 수집 ✅ · bronze 는 아직 손으로 실행 → 8단계에서 자동화 |
-| 7 | Spark silver · gold — 파싱한 체결 → 1분봉 · 학습용 피처 | 🔄 silver ✅ · gold 1분봉(OHLCV · vwap · 장 구분) ✅ — 시험 경로 검증(silver 15일치 8,134,409건 = bronze 건수 · 다시 돌려도 같음 · 다른 날짜 보존) · 학습용 피처 남음 |
-| 8 | Airflow DAG — 휴장일 확인 → bronze → silver → gold → 품질 검사, 과거 날짜 backfill | ⏳ 다음 차례 · Spark 작업 실행 설정(Garage 주소 · 키 · 체크포인트 매니저)부터 저장소에 넣을 예정 |
+| 6 | 서버 상시 수집 (수신기 · Kafka · bronze) | ✅ 수신기(CronJob) · Kafka 를 k8s 로 옮겨 평일 장중 자동 수집 · bronze 는 8단계의 Airflow 가 평일 16:30 에 실행 |
+| 7 | Spark silver · gold — 파싱한 체결 → 1분봉 · 학습용 피처 | 🔄 silver ✅ · gold 1분봉(OHLCV · vwap · 장 구분) ✅ — 시험 경로 검증(silver 15일치 8,134,409건 = bronze 건수 · 다시 돌려도 같음 · 다른 날짜 보존) → 지금은 Airflow 가 진짜 경로에 적재 · 학습용 피처 남음 |
+| 8 | Airflow DAG — 휴장일 확인 → bronze → silver → gold → 품질 검사, 과거 날짜 backfill | 🔄 `ticks_daily` 평일 16:30 자동 실행 ✅ (12-28 · 29 성공) · 12-01 ~ 12-24 거래일 18일치 backfill ✅ (체결 7,573,155건, 날짜마다 silver 건수 = gold 체결 합) · 품질 검사 · 10 ~ 11월 backfill 남음 |
 | 이후 | 전략 엔진 → 모의 주문 검증 → 실주문(소액) → 모니터링 | ⏳ |
 
 ## 기술 스택
@@ -74,9 +76,9 @@ silver · gold 는 날짜 하나를 받아 **그 날짜 폴더만 덮어씁니�
 | 구분 | 사용 중 | 계획 · 검토 |
 |---|---|---|
 | 언어 · 라이브러리 | Python 3.12 · requests · websockets · python-dotenv · confluent-kafka · PySpark | — |
-| 데이터 | Kafka 4.3.1 (KRaft) · Spark 4.3.0 (쿠버네티스 모드 · Structured Streaming · 배치) · Garage v2.6.0 (S3 호환) · Parquet (bronze · silver · gold) | DuckDB + dbt(검토) |
-| 오케스트레이션 | 쿠버네티스 CronJob (수신기) | Airflow (장 마감 후 배치 DAG) |
-| 인프라 | Kubernetes (미니PC 1대) · Docker (이미지 빌드 · 데스크탑 로컬 개발) | GitHub Actions · GHCR · Prometheus · Grafana |
+| 데이터 | Kafka 4.3.1 (KRaft) · Spark 4.3.0 (쿠버네티스 모드 · Structured Streaming · 배치) · Garage v2.6.0 (S3 호환) · Parquet (bronze · silver · gold) · Postgres 18 (Airflow 메타데이터) | DuckDB + dbt(검토) |
+| 오케스트레이션 | Airflow 3.4.1 (장 마감 후 배치 DAG) · 쿠버네티스 CronJob (수신기) | — |
+| 인프라 | Kubernetes (미니PC 1대) · Docker (이미지 빌드 · 데스크탑 로컬 개발) · Helm · GitHub Actions · GHCR (Airflow 이미지) | 수신기 · Spark 이미지 빌드 자동화 · Prometheus · Grafana |
 | 외부 API | 토스증권 Open API (REST · WebSocket) | 한국투자증권 Open API (모의투자) |
 
 ## 구조
@@ -92,13 +94,22 @@ trading-bot/
 │   ├── silver.py            # bronze 원본 JSON → 체결 표 (날짜 하나 · 그 날짜 폴더 덮어쓰기)
 │   ├── gold.py              # silver 체결 → 1분봉 (날짜 하나 · 그 날짜 폴더 덮어쓰기)
 │   └── kafka_count.py       # Kafka 연결 시험 — 데스크탑 Standalone 클러스터 때 것
+├── dags/                    # Airflow DAG — 서버가 git-sync 로 받아 감
+│   ├── ticks_daily.py       # 평일 16:30 · 휴장일 확인 → bronze → silver → gold (KubernetesPodOperator 로 spark-submit)
+│   ├── trading_calendar.py  # 한국거래소 거래일 판단
+│   └── smoke_test.py        # Airflow 설치 확인용 시험 DAG (손으로만 실행)
 ├── k8s/                     # 서버 k8s 매니페스트 (네임스페이스 trading-bot)
 │   ├── namespace.yaml
 │   ├── kafka.yaml           # Kafka 1대 — 헤드리스 Service + StatefulSet(KRaft) · PVC 30Gi
 │   ├── receiver.yaml        # 수신기 — PVC 1Gi + CronJob(평일 08:55 · 7시간)
 │   ├── garage.yaml          # Garage 1대 — ConfigMap + 헤드리스 Service + StatefulSet · PVC 50Gi
-│   └── spark-rbac.yaml      # Spark 쿠버네티스 모드 권한 — ServiceAccount spark + Role + RoleBinding
+│   ├── spark-rbac.yaml      # Spark 쿠버네티스 모드 권한 — ServiceAccount spark + Role + RoleBinding
+│   ├── postgres.yaml        # Airflow 메타데이터 DB — 헤드리스 Service + StatefulSet · PVC 5Gi
+│   ├── airflow-values.yaml  # Airflow Helm 차트에 덮어쓸 값
+│   └── cloudflared.yaml     # Cloudflare Tunnel 연결기 (Airflow UI 접속용)
+├── dev/                     # 데스크탑 개발용 compose — Jupyter · DAG 시험
 ├── Dockerfile               # 수신기 이미지 (python:3.12-slim)
+├── Dockerfile.airflow       # Airflow 이미지 (공식 3.4.1 + exchange-calendars) — .github/workflows/airflow-image.yml 이 빌드
 ├── spark.Dockerfile         # Spark 이미지 (공식 4.3.0 + Kafka · S3 jar + jobs/)
 ├── docker-compose.yml       # 데스크탑 로컬 개발 — Kafka · 수신기 (+ 예전 Standalone Spark, 정리 예정)
 ├── docs/architecture.png    # 파이프라인 설계도
@@ -149,16 +160,21 @@ compose 의 `spark-master` · `spark-worker-1` · `spark-worker-2` 는 5단계 �
 ```bash
 # 처음 한 번
 kubectl apply -f k8s/namespace.yaml
-#   Secret toss-env(토스 키) · garage(rpc-secret · admin-token) 는 저장소에 두지 않고 kubectl 로 서버에서만 만든다
+#   Secret toss-env(토스 키) · garage(rpc-secret · admin-token) · postgres · airflow-* 는 저장소에 두지 않고 kubectl 로 서버에서만 만든다
 kubectl apply -f k8s/kafka.yaml
 kubectl -n trading-bot exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 \
   --create --topic ticks.raw --partitions 6 --replication-factor 1 \
-  --config retention.ms=-1          # bronze 가 매일 자동으로 돌기 전까지는 원본을 지우지 않는다
+  --config retention.ms=-1          # 보관 무기한 — 원본을 지우지 않는다
 kubectl apply -f k8s/garage.yaml
 kubectl apply -f k8s/spark-rbac.yaml
 kubectl apply -f k8s/receiver.yaml  # 이미지 trading-bot-receiver:<날짜> 가 서버에 있어야 한다
 
-# 이미지 (서버, 저장소 루트에서) — 코드를 고치면 새 태그로 다시 빌드하고 매니페스트 · 실행 명령의 태그도 바꾼다
+# Airflow — 메타데이터 DB 를 먼저 띄우고 공식 Helm 차트로 설치 (필요한 Secret · 버킷은 airflow-values.yaml 맨 위)
+kubectl apply -f k8s/postgres.yaml
+helm repo add apache-airflow https://airflow.apache.org
+helm upgrade --install airflow apache-airflow/airflow --version 1.22.0 -n trading-bot -f k8s/airflow-values.yaml
+
+# 이미지 (서버, 저장소 루트에서) — 코드를 고치면 새 태그로 다시 빌드하고 매니페스트 · DAG 의 태그도 바꾼다
 sudo docker build -t trading-bot-receiver:<날짜> .
 sudo docker build -f spark.Dockerfile -t trading-bot-spark:<날짜> .
 
@@ -167,14 +183,21 @@ kubectl -n trading-bot get pods,cronjob,jobs,pvc
 kubectl -n trading-bot logs job/<잡 이름> --tail 20
 ```
 
-**Spark 작업은 아직 손으로 돌립니다.** `bronze` → `silver <날짜>` → `gold <날짜>` 순서입니다. 셋 다 쿠버네티스 모드 `spark-submit` 에 이미지 `trading-bot-spark` 와 `local:///opt/spark/jobs/<파일>.py` 를 넘기고 마지막 인자로 저장 위치 앞부분(시험이면 `s3a://trading-lake/test`)을 줍니다. Garage 주소 · 키 · S3 체크포인트 매니저(`AbortableStreamBasedCheckpointFileManager`) 같은 실행 설정은 지금 `--conf` 로 직접 넘기는데, 8단계를 준비하면서 저장소에 넣을 예정입니다.
+**Spark 작업은 Airflow DAG `ticks_daily` 가 돌립니다.** 평일 16:30 에 거래일인지 확인하고(휴장일이면 건너뜀) `bronze` → `silver <날짜>` → `gold <날짜>` 순서로 실행합니다. 태스크마다 `KubernetesPodOperator` 로 이미지 `trading-bot-spark` 파드를 띄우고 그 안에서 쿠버네티스 모드 `spark-submit` 을 부릅니다. Garage 주소 · S3 체크포인트 매니저(`AbortableStreamBasedCheckpointFileManager`) 같은 실행 설정은 `dags/ticks_daily.py` 의 `SPARK_CONF` 에 있고, 키는 쿠버네티스 Secret 에서 읽습니다.
+
+지난 날짜는 backfill 로 채웁니다. bronze 가 체크포인트 하나를 같이 쓰기 때문에 한 번에 한 날짜만 돌립니다. `--to-date` 를 마지막 날짜로 주면 그날 16:30 실행이 빠져서 하루 뒤 날짜로 줍니다.
+
+```bash
+kubectl -n trading-bot exec deploy/airflow-scheduler -c scheduler -- \
+  airflow backfill create --dag-id ticks_daily --from-date 2026-12-01 --to-date 2026-12-25 --max-active-runs 1
+```
 
 ⚠️ 수신기가 도는 동안(평일 08:55~15:55) 데스크탑에서 토스 API 를 부르면 토큰이 새로 발급돼 서버 쪽 토큰이 무효가 됩니다(클라이언트당 토큰 1개). 서버는 401 을 받으면 토큰을 새로 받아 다시 붙지만, 그 순간 데스크탑 토큰이 무효가 됩니다.
 
 ## 보안
 
 - 키는 `.env` 에만 두고 git 에 올리지 않습니다(`.gitignore`). `.env.example` 에는 키 이름만 있습니다.
-- 서버의 비밀값(토스 키 · Garage 토큰)은 쿠버네티스 Secret 으로 서버에서만 만듭니다. 매니페스트에는 Secret 이름만 적습니다.
+- 서버의 비밀값(토스 키 · Garage 토큰 · Airflow 와 Postgres 의 키 · 비밀번호)은 쿠버네티스 Secret 으로 서버에서만 만듭니다. 매니페스트에는 Secret 이름만 적습니다.
 - 로컬 pre-commit 훅으로 키 값이 들어간 변경은 커밋되지 않게 막습니다.
 - 토스 API 는 등록한 허용 IP 에서만 호출됩니다.
 - Kafka · Garage 는 클러스터 안 주소(헤드리스 Service)로만 열려 있습니다. 서버의 쿠버네티스 API(6443)는 방화벽(ufw)에서 데스크탑 IP 만 받습니다.
