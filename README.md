@@ -3,7 +3,7 @@
 홈서버(미니PC)에서 상시 구동할 **국내 주식(KRX) 자동매매 봇**입니다.
 돈이 걸리는 주문 기능은 마지막에 붙이고, **실시간 체결 데이터를 받아 쌓는 수집 파이프라인부터** 단계적으로 만들고 있습니다.
 
-> 🚧 **진행 중** — 미니PC 의 쿠버네티스(k8s)가 평일 장중 체결을 자동으로 Kafka 에 쌓습니다. 장이 끝나면 16:30 에 Airflow 가 Spark 작업을 돌려 bronze(원본) → silver(체결) → gold(1분봉)를 만듭니다. 다음은 이 DAG 에 품질 검사를 붙이는 일입니다. 실전 주문 기능은 아직 없습니다.
+> 🚧 **진행 중** — 미니PC 의 쿠버네티스(k8s)가 평일 장중 체결을 자동으로 Kafka 에 쌓습니다. 장이 끝나면 16:30 에 Airflow 가 Spark 작업을 돌려 bronze(원본) → silver(체결) → gold(1분봉)를 만들고, 마지막에 하루치가 빠짐없이 들어왔는지 검사합니다. 다음은 학습용 피처입니다. 실전 주문 기능은 아직 없습니다.
 
 ## 아키텍처
 
@@ -15,7 +15,7 @@
 |---|---|---|
 | ① 실시간 매매 | 토스 WebSocket 체결 → 전략 엔진 → 주문 전 검증 → 주문 실행. 체결 · 잔고는 토스로만 재확인 | 수신 · 구독 ✅ / 엔진 · 주문 미착수 |
 | ② LLM 보조 | 뉴스 · 시장 국면 분석을 **비동기**로 미리 계산해 엔진에는 컨텍스트로만 전달 | 설계 |
-| ③ 틱 적재 · 학습 | 체결틱 → Kafka → Spark → Parquet(bronze · silver · gold, 저장소 Garage). 장 마감 후 배치는 Airflow 가 묶음. ML 학습은 데스크탑(GPU), 추론은 미니PC | Kafka 적재 ✅ · bronze ✅ · silver · gold(1분봉) ✅ · Airflow 평일 자동 실행 ✅ / 품질 검사 · 학습용 피처 남음 |
+| ③ 틱 적재 · 학습 | 체결틱 → Kafka → Spark → Parquet(bronze · silver · gold, 저장소 Garage). 장 마감 후 배치는 Airflow 가 묶음. ML 학습은 데스크탑(GPU), 추론은 미니PC | Kafka 적재 ✅ · bronze ✅ · silver · gold(1분봉) ✅ · Airflow 평일 자동 실행 · 품질 검사 ✅ / 학습용 피처 남음 |
 | ④ 운영 · 모니터링 | Prometheus · Grafana · 헬스체크 알림 | 설계 |
 | ⑤ 배포 | GitHub Actions → GHCR → 서버 k8s | Airflow 는 이미지 빌드(GitHub Actions → GHCR)와 DAG 반영(git-sync) 자동 ✅ / 수신기 · Spark 이미지는 서버에서 직접 빌드 · `kubectl apply`, 자동화 예정 |
 
@@ -68,7 +68,7 @@ silver · gold 는 날짜 하나를 받아 **그 날짜 폴더만 덮어씁니�
 | 5 | Spark bronze — Kafka 메시지를 원본 그대로 Parquet 저장 (체크포인트 · 날짜 파티션) | ✅ 데스크탑 compose 에서 Standalone 클러스터(마스터 · 워커 2)로 연습 → 서버 k8s 에서 쿠버네티스 모드 + Garage(S3)로 진짜 버킷에 적재 |
 | 6 | 서버 상시 수집 (수신기 · Kafka · bronze) | ✅ 수신기(CronJob) · Kafka 를 k8s 로 옮겨 평일 장중 자동 수집 · bronze 는 8단계의 Airflow 가 평일 16:30 에 실행 |
 | 7 | Spark silver · gold — 파싱한 체결 → 1분봉 · 학습용 피처 | 🔄 silver ✅ · gold 1분봉(OHLCV · vwap · 장 구분) ✅ — 시험 경로 검증(silver 15일치 8,134,409건 = bronze 건수 · 다시 돌려도 같음 · 다른 날짜 보존) → 지금은 Airflow 가 진짜 경로에 적재 · 학습용 피처 남음 |
-| 8 | Airflow DAG — 휴장일 확인 → bronze → silver → gold → 품질 검사, 과거 날짜 backfill | 🔄 `ticks_daily` 평일 16:30 자동 실행 ✅ (12-28 · 29 성공) · 12-01 ~ 12-24 거래일 18일치 backfill ✅ (체결 7,573,155건, 날짜마다 silver 건수 = gold 체결 합) · 품질 검사 · 10 ~ 11월 backfill 남음 |
+| 8 | Airflow DAG — 휴장일 확인 → bronze → silver → gold → 품질 검사, 과거 날짜 backfill | ✅ `ticks_daily` 평일 16:30 자동 실행 (12-28 ~ 30 성공) · 품질 검사 · 수집한 과거 날짜 전부 backfill (10-29 ~ 12-24 거래일 28일, 체결 13,008,895건, 날짜마다 silver 건수 = gold 체결 합). 11-11 ~ 11-27 은 서버 재구축으로 수집이 없었고, 12-23 은 공유기 교체로 일부만 있음 |
 | 이후 | 전략 엔진 → 모의 주문 검증 → 실주문(소액) → 모니터링 | ⏳ |
 
 ## 기술 스택
@@ -93,9 +93,10 @@ trading-bot/
 │   ├── bronze.py            # Kafka(ticks.raw) → bronze Parquet (availableNow 스트림 · 체크포인트)
 │   ├── silver.py            # bronze 원본 JSON → 체결 표 (날짜 하나 · 그 날짜 폴더 덮어쓰기)
 │   ├── gold.py              # silver 체결 → 1분봉 (날짜 하나 · 그 날짜 폴더 덮어쓰기)
+│   ├── quality_check.py     # 하루치가 다 들어왔는지 검사 (읽기만)
 │   └── kafka_count.py       # Kafka 연결 시험 — 데스크탑 Standalone 클러스터 때 것
 ├── dags/                    # Airflow DAG — 서버가 git-sync 로 받아 감
-│   ├── ticks_daily.py       # 평일 16:30 · 휴장일 확인 → bronze → silver → gold (KubernetesPodOperator 로 spark-submit)
+│   ├── ticks_daily.py       # 평일 16:30 · 휴장일 확인 → bronze → silver → gold → quality_check (KubernetesPodOperator 로 spark-submit)
 │   ├── trading_calendar.py  # 한국거래소 거래일 판단
 │   └── smoke_test.py        # Airflow 설치 확인용 시험 DAG (손으로만 실행)
 ├── k8s/                     # 서버 k8s 매니페스트 (네임스페이스 trading-bot)
@@ -183,7 +184,7 @@ kubectl -n trading-bot get pods,cronjob,jobs,pvc
 kubectl -n trading-bot logs job/<잡 이름> --tail 20
 ```
 
-**Spark 작업은 Airflow DAG `ticks_daily` 가 돌립니다.** 평일 16:30 에 거래일인지 확인하고(휴장일이면 건너뜀) `bronze` → `silver <날짜>` → `gold <날짜>` 순서로 실행합니다. 태스크마다 `KubernetesPodOperator` 로 이미지 `trading-bot-spark` 파드를 띄우고 그 안에서 쿠버네티스 모드 `spark-submit` 을 부릅니다. Garage 주소 · S3 체크포인트 매니저(`AbortableStreamBasedCheckpointFileManager`) 같은 실행 설정은 `dags/ticks_daily.py` 의 `SPARK_CONF` 에 있고, 키는 쿠버네티스 Secret 에서 읽습니다.
+**Spark 작업은 Airflow DAG `ticks_daily` 가 돌립니다.** 평일 16:30 에 거래일인지 확인하고(휴장일이면 건너뜀) `bronze` → `silver <날짜>` → `gold <날짜>` → `quality_check <날짜>` 순서로 실행합니다. `quality_check` 는 bronze 와 silver 건수가 같은지, 종목마다 정규장 1분봉이 다 있는지 보고, 틀리면 그 태스크만 실패합니다(데이터는 이미 저장된 뒤). 태스크마다 `KubernetesPodOperator` 로 이미지 `trading-bot-spark` 파드를 띄우고 그 안에서 쿠버네티스 모드 `spark-submit` 을 client 모드로 부릅니다. cluster 모드는 드라이버가 실패해도 `spark-submit` 이 0 으로 끝나 Airflow 가 성공으로 기록하기 때문입니다. Garage 주소 · S3 체크포인트 매니저(`AbortableStreamBasedCheckpointFileManager`) 같은 실행 설정은 `dags/ticks_daily.py` 의 `SPARK_CONF` 에 있고, 키는 쿠버네티스 Secret 에서 읽습니다.
 
 지난 날짜는 backfill 로 채웁니다. bronze 가 체크포인트 하나를 같이 쓰기 때문에 한 번에 한 날짜만 돌립니다. `--to-date` 를 마지막 날짜로 주면 그날 16:30 실행이 빠져서 하루 뒤 날짜로 줍니다.
 
