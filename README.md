@@ -184,7 +184,7 @@ kubectl -n trading-bot get pods,cronjob,jobs,pvc
 kubectl -n trading-bot logs job/<잡 이름> --tail 20
 ```
 
-**Spark 작업은 Airflow DAG `ticks_daily` 가 돌립니다.** 평일 16:30 에 거래일인지 확인하고(휴장일이면 건너뜀) `bronze` → `silver <날짜>` → `gold <날짜>` → `quality_check <날짜>` 순서로 실행합니다. `quality_check` 는 bronze 와 silver 건수가 같은지, 종목마다 정규장 1분봉이 다 있는지 보고, 틀리면 그 태스크만 실패합니다(데이터는 이미 저장된 뒤). 태스크마다 `KubernetesPodOperator` 로 이미지 `trading-bot-spark` 파드를 띄우고 그 안에서 쿠버네티스 모드 `spark-submit` 을 client 모드로 부릅니다. cluster 모드는 드라이버가 실패해도 `spark-submit` 이 0 으로 끝나 Airflow 가 성공으로 기록하기 때문입니다. Garage 주소 · S3 체크포인트 매니저(`AbortableStreamBasedCheckpointFileManager`) 같은 실행 설정은 `dags/ticks_daily.py` 의 `SPARK_CONF` 에 있고, 키는 쿠버네티스 Secret 에서 읽습니다.
+**Spark 작업은 Airflow DAG `ticks_daily` 가 돌립니다.** 평일 16:30 에 거래일인지 확인하고(휴장일이면 건너뜀) `bronze` → `silver <날짜>` → `gold <날짜>` → `quality_check <날짜>` 순서로 실행합니다. `quality_check` 는 bronze 와 silver 건수가 같은지, 정규장에서 체결이 60초 이상 빈 곳이 없는지 보고(서킷브레이커는 통과 · 개장 시각은 거래소 달력에서 받음), 틀리면 그 태스크만 실패합니다(데이터는 이미 저장된 뒤). 태스크마다 `KubernetesPodOperator` 로 이미지 `trading-bot-spark` 파드를 띄우고 그 안에서 쿠버네티스 모드 `spark-submit` 을 client 모드로 부릅니다. cluster 모드는 드라이버가 실패해도 `spark-submit` 이 0 으로 끝나 Airflow 가 성공으로 기록하기 때문입니다. Garage 주소 · S3 체크포인트 매니저(`AbortableStreamBasedCheckpointFileManager`) 같은 실행 설정은 `dags/ticks_daily.py` 의 `SPARK_CONF` 에 있고, 키는 쿠버네티스 Secret 에서 읽습니다.
 
 지난 날짜는 backfill 로 채웁니다. bronze 가 체크포인트 하나를 같이 쓰기 때문에 한 번에 한 날짜만 돌립니다. `--to-date` 를 마지막 날짜로 주면 그날 16:30 실행이 빠져서 하루 뒤 날짜로 줍니다.
 

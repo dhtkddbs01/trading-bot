@@ -12,3 +12,11 @@ _XKRX = get_calendar("XKRX")
 def is_trading_day(ds: str) -> bool:
     """ds(YYYY-MM-DD) 날짜가 KRX 거래일이면 True, 휴장일이면 False."""
     return bool(_XKRX.is_session(ds))
+
+
+def open_time(ds: str) -> str:
+    """ds 날짜의 정규장 개장 시각(HH:MM). 보통 09:00, 새해 첫 거래일은 10:00.
+
+    수능일은 라이브러리에 그해 날짜가 들어 있어야 10:00 이 나온다(4.13.4 에는 2026 · 2027 년이 없음).
+    """
+    return _XKRX.session_open(ds).tz_convert("Asia/Seoul").strftime("%H:%M")
