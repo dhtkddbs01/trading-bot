@@ -1,6 +1,6 @@
 import pendulum
 from airflow.sdk import dag, task
-from trading_calendar import is_trading_day   # 공휴일 체크용
+from trading_calendar import is_trading_day, open_time   # 공휴일 · 개장 시각 체크용
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
 from kubernetes.client import models as k8s
 
@@ -66,6 +66,7 @@ def spark_pod(task_id: str, app_name: str, image: str, job_file: str, *job_args:
     start_date=pendulum.datetime(2026, 10, 29, tz="Asia/Seoul"),  # 크론잡을 서울 시간대로 하기 위해
     catchup=False,
     tags=["ticks"],
+    user_defined_macros={"open_time": open_time},  # 템플릿에서 {{ open_time(ds) }} 로 씀
 )
 def ticks_daily():
     @task.short_circuit
@@ -81,7 +82,8 @@ def ticks_daily():
 
     # 하루치가 다 들어왔는지 검사 — 기준에 못 미치면 이 태스크만 실패 (데이터는 이미 저장됨)
     quality_check = spark_pod(
-        "quality_check", "quality-check", "trading-bot-spark:1230", "quality_check.py", "{{ ds }}", "s3a://trading-lake"
+        "quality_check", "quality-check", "trading-bot-spark:0102", "quality_check.py",
+        "{{ ds }}", "s3a://trading-lake", "{{ open_time(ds) }}",  # 늦게 여는 날은 개장 시각이 다름
     )
 
     return check_trading_day() >> bronze >> silver >> gold >> quality_check
