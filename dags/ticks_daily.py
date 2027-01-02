@@ -63,7 +63,7 @@ def spark_pod(task_id: str, app_name: str, image: str, job_file: str, *job_args:
 
 @dag(
     schedule="30 16 * * 1-5",
-    start_date=pendulum.datetime(2026, 12, 1, tz="Asia/Seoul"),  # 크론잡을 서울 시간대로 하기 위해
+    start_date=pendulum.datetime(2026, 10, 29, tz="Asia/Seoul"),  # 크론잡을 서울 시간대로 하기 위해
     catchup=False,
     tags=["ticks"],
 )
